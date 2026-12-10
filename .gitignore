@@ -1,2 +1,6 @@
-lib/
+# lib/ is plugin source (main entry), tracked since v0.6.5 — the tag-driven
+# release workflow packs the CI checkout, so anything missing from git ships broken.
+# The blanket lib/ rule also used to hide the vendored runtime deps below and the
+# bundled Archify code-analysis lib, so it is narrowed here.
 node_modules/
+!lib/vendor/node_modules/
