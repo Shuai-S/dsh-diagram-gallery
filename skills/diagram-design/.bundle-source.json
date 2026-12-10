@@ -1,0 +1,8 @@
+{
+  "upstream": "https://github.com/cathrynlavery/diagram-design",
+  "version": "2.6.164",
+  "commit": "f6db0decea96de66b901331a0f79a8d4b147ebae",
+  "license": "MIT",
+  "installedVia": "git clone --depth 1 https://github.com/cathrynlavery/diagram-design.git",
+  "fetchedAt": "2026-11-13T03:52:04.171Z"
+}

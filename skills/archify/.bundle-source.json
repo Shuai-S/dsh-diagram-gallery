@@ -1,8 +1,22 @@
 {
   "upstream": "https://github.com/tt-a1i/archify",
-  "version": "3.2",
+  "version": "3.3.5",
   "channel": "stable",
   "channelMeta": "https://archify.si/skill-updates/archify/stable.json",
-  "installedVia": "npx skills add https://archify.si --copy (official llms.txt flow)",
-  "fetchedAt": "2026-11-04T08:48:59.259Z"
+  "channelMetaMirror": "https://tt-a1i.github.io/archify/skill-updates/archify/stable.json",
+  "ref": "v3.3.5",
+  "treeSha": "daf4c4b8f234956f3fe267b5063780040e1e1c00",
+  "artifact": {
+    "name": "archify.zip",
+    "source": "https://github.com/tt-a1i/archify/blob/v3.3.5/archify.zip",
+    "sha256": "9bd02384334090925b39bd08475b08853969c123bd8d120e85eefcc11c903277",
+    "verified": "sha256 of the downloaded archify.zip matches the stable.json artifact digest"
+  },
+  "installedVia": "release artifact archify.zip of tag v3.3.5: downloaded from the upstream repository blob, sha256-verified against the stable update manifest, unzipped and copied verbatim into skills/archify (the same artifact that `npx skills add https://archify.si --copy` installs)",
+  "previousVersion": "3.2.0",
+  "previousInstalledVia": "npx skills add https://archify.si --copy (official llms.txt flow)",
+  "localChanges": [
+    "this provenance file (.bundle-source.json) only: every other file is byte-identical to the upstream v3.3.5 artifact"
+  ],
+  "fetchedAt": "2026-12-08T06:56:57.992Z"
 }

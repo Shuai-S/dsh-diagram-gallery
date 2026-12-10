@@ -1,0 +1,10 @@
+Diagram Design skill, bundled by dsh-diagram-gallery.
+
+Upstream : https://github.com/cathrynlavery/diagram-design
+Upstream : skills/diagram-design (unmodified)
+Version  : 2.6.164 (plugin.json) @ commit f6db0decea96de66b901331a0f79a8d4b147ebae
+License  : MIT (see ./LICENSE, upstream repository root)
+BundledAt: 2026-11-13
+
+This directory is a verbatim copy of the upstream skill. Update by re-cloning
+the upstream repository and replacing this directory; keep LICENSE and NOTICE.
