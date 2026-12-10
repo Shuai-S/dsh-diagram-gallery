@@ -1,7 +1,7 @@
 {
   "name": "dsh-diagram-gallery",
-  "version": "0.2.0",
-  "description": "Project diagram gallery for DeepSeek Harness: conversation-view tab that aggregates and previews project diagrams, with a bundled Archify skill for validated diagram generation.",
+  "version": "0.6.5",
+  "description": "Project diagram gallery for DeepSeek Harness: conversation-view tab that aggregates and previews project diagrams, with bundled Archify (validated interactive diagrams) and diagram-design (editorial brand diagrams) skills.",
   "license": "MIT",
   "icon": "./icon.svg",
   "type": "module",
@@ -31,7 +31,8 @@
     "diagram",
     "architecture",
     "mermaid",
-    "gallery"
+    "gallery",
+    "diagram-design"
   ],
   "dsh": {
     "bundle": {

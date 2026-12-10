@@ -32,7 +32,40 @@ window.__ModuleLoader__.load({
     var VIEW_ID = "dsh-diagram-gallery:gallery";
     var VIEW_ORDER = 20;
     var VIEW_LABEL = "图示";
-    var API_ORIGIN = "http://127.0.0.1:3988";
+    // Service discovery (v0.3+): the host half serves the gallery either on
+    // the host webServer under SAME_ORIGIN_BASE (preferred: no extra port, no
+    // CORS) or — on minimal profiles without a webServer — on its standalone
+    // loopback port. Both expose /api/health carrying service; probe
+    // same-origin first, fall back to the legacy port, re-probe on refresh so
+    // a mode flip after a host restart self-heals.
+    var SAME_ORIGIN_BASE = "/plugin/diagram-gallery";
+    var FALLBACK_ORIGIN = "http://127.0.0.1:3988";
+    var apiBase = null;
+
+    function probeApiBase(base) {
+      return fetch(base + "/api/health")
+        .then(function (r) {
+          if (!r.ok) return null;
+          return r.json().then(function (j) {
+            return j && j.ok && j.service === "dsh-diagram-gallery" ? base : null;
+          });
+        })
+        .catch(function () { return null; });
+    }
+
+    function resolveApiBase(force) {
+      if (!force && apiBase) return Promise.resolve(apiBase);
+      apiBase = null;
+      return probeApiBase(SAME_ORIGIN_BASE).then(function (hit) {
+        if (hit) { apiBase = hit; return hit; }
+        return probeApiBase(FALLBACK_ORIGIN).then(function (hit2) {
+          if (hit2) apiBase = hit2;
+          return apiBase;
+        });
+      });
+    }
+
+    function apiBaseOrLoose() { return apiBase || SAME_ORIGIN_BASE; }
 
     var MERMAID_FIRST_LINE = /^(flowchart|sequenceDiagram|stateDiagram|graph\\s+(TD|TB|LR|RL)|classDiagram|erDiagram|gantt|mindmap|pie|journey|timeline|gitGraph|quadrantChart)\\b/;
     var CARD_SELECTOR = ".md-code-block";
@@ -46,7 +79,8 @@ window.__ModuleLoader__.load({
       sequence:     { label: "时序图", text: "用 archify 生成一张时序图:调用方、被调用方、返回与关键时序。<在此描述交互>" },
       dataflow:     { label: "数据流", text: "用 archify 生成一张数据流图:来源、转换、存储与边界。<在此描述数据管线>" },
       erd:          { label: "ER 图", text: "用 archify 生成一张 ER 图:每张表的字段及类型、主键/外键/唯一键,以及关系基数。<指明 schema 或模型文件>" },
-      explainer:    { label: "一页讲清", text: "用 archify 把这个问题做成一页讲清:<在此填写问题>,结论先行,分栏配图。" }
+      explainer:    { label: "一页讲清", text: "用 archify 把这个问题做成一页讲清:<在此填写问题>,结论先行,分栏配图。" },
+      editorial:    { label: "编辑图", text: "用 diagram-design 画一张编辑级图:类型可选 archify 没有的 quadrant、pyramid、sankey、kanban、org-chart、journey、service-blueprint、heatmap、bar 等;单强调色、1px 发丝线、4px 网格、目标密度 4/10。<在此描述内容或数据>;产物保存为 diagrams/<slug>.html(自动出现在「图示」tab)。" }
     };
 
     // dsh design tokens; fallbacks only matter outside a dsh page.
@@ -74,13 +108,47 @@ window.__ModuleLoader__.load({
 
     function reportDiagnostics(payload) {
       try {
-        fetch(API_ORIGIN + "/api/debug-view-props", {
+        fetch(apiBaseOrLoose() + "/api/debug-view-props", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify(payload)
         }).catch(function () {});
       } catch (e) { /* diagnostics never break the view */ }
     }
+
+    // ── composer clearance (floating-composer overlay contract) ───────────
+    // The conversation shell lets a view opt into the floating composer by
+    // setting `data-conversation-composer-overlay` on its view root (the
+    // trajectory and stats views do the same). The shell then sizes the view
+    // area to the full scrollport, floats the composer over its bottom edge
+    // and publishes the live composer height as `--dsh-composer-height` on
+    // the scroller. The view is responsible for reserving clearance so the
+    // page content scrolls fully clear of the composer band at scroll end.
+    var COMPOSER_CLEARANCE_CSS = "calc(var(--dsh-composer-height, 152px) + 16px)";
+    var COMPOSER_DEFAULT_HEIGHT = 152;
+    var COMPOSER_CLEARANCE_GAP = 16;
+
+    function findComposerSeat(rootEl) {
+      try {
+        var el = rootEl;
+        while (el && el !== document.body) {
+          el = el.parentElement;
+          if (!el) break;
+          var seat = el.querySelector(':scope > [class*="composerSeat"]');
+          if (seat) return seat;
+        }
+      } catch (e) { /* structural probe only */ }
+      return null;
+    }
+
+    // Note: the preview iframe keeps its opaque-origin sandbox (no
+    // allow-same-origin), so the parent cannot touch the embedded document
+    // directly. Instead the gallery SERVER injects a tiny bootstrap into every
+    // served preview page (withComposerClearance in lib/server.js) and this
+    // bundle posts the live clearance over postMessage — the page reserves
+    // the floating-composer band inside its own document, trajectory-view
+    // style: content visibly continues behind the composer and scrolls fully
+    // clear at the end.
 
     // Plain property reads only — no host function calls, no hooks.
     function probeSessionId(props) {
@@ -119,56 +187,13 @@ window.__ModuleLoader__.load({
       } catch (e) { return false; }
     }
 
-    // ── composer width-handle suppression (mount-time only) ───────────────
-
-    var suppressTimer = null;
-    var suppressObserver = null;
-    var suppressed = [];
-
-    function runSuppression(rootEl) {
-      try {
-        if (!rootEl) return;
-        var region = rootEl.getBoundingClientRect();
-        var nodes = document.querySelectorAll('[class*="detailsResizeHandle"],[class*="esizeHandle"],[class*="idthHandle"],[class*="widthHandle"],[role="separator"],[class*="resiz"],[class*="handle"],[class*="Handle"],[class*="gutter"],[class*="divider"],[class*="splitter"]');
-        for (var i = 0; i < nodes.length; i++) {
-          var el = nodes[i];
-          if (el === rootEl || suppressed.indexOf(el) !== -1) continue;
-          var st = null;
-          try { st = getComputedStyle(el); } catch (e) { continue; }
-          if (!st || st.cursor !== "col-resize") continue;
-          var r = el.getBoundingClientRect();
-          if (r.width > 18 || r.height < 60) continue;
-          if (r.right < region.left || r.left > region.right || r.bottom < region.top || r.top > region.bottom) continue;
-          el.__dsgPrevDisplay = el.style.display;
-          el.style.display = "none";
-          suppressed.push(el);
-        }
-      } catch (e) { /* never break the view over cosmetics */ }
-    }
-
-    function restoreSuppressed() {
-      for (var i = 0; i < suppressed.length; i++) {
-        var el = suppressed[i];
-        try { el.style.display = el.__dsgPrevDisplay || ""; } catch (e) { /* ignore */ }
-      }
-      suppressed.length = 0;
-    }
-
-    function startHandleSuppression(rootEl) {
-      stopHandleSuppression();
-      runSuppression(rootEl);
-      suppressTimer = setInterval(function () { runSuppression(rootEl); }, 800);
-      if (typeof MutationObserver !== "undefined") {
-        suppressObserver = new MutationObserver(function () { runSuppression(rootEl); });
-        suppressObserver.observe(document.body, { childList: true, subtree: true });
-      }
-    }
-
-    function stopHandleSuppression() {
-      if (suppressTimer) { clearInterval(suppressTimer); suppressTimer = null; }
-      if (suppressObserver) { suppressObserver.disconnect(); suppressObserver = null; }
-      restoreSuppressed();
-    }
+    // (Width-handle suppression removed in v0.6.4. The overlay contract makes
+    // the host hide the conversation width handles via its own CSS
+    // (`:has([data-conversation-composer-overlay]) .widthHandle`), and the
+    // old "mount-time only" pass had grown into a permanent every-800ms
+    // whole-document querySelectorAll plus a body-wide MutationObserver —
+    // forced style/layout reads twice a second stalled scrolling on busy
+    // machines. The overlay CSS covers the same problem at zero cost.)
 
     // ── components ───────────────────────────────────────────────────────
 
@@ -209,6 +234,20 @@ window.__ModuleLoader__.load({
       var wsSel = wsSelSt[0], setWsSel = wsSelSt[1];
       var rootRef = useRef(null);
       var sessionIdRef = useRef(undefined);
+      var composerHSt = useState(0);
+      var composerH = composerHSt[0], setComposerH = composerHSt[1];
+      var frameRef = useRef(null);
+      var composerBase = composerH > 0 ? composerH : COMPOSER_DEFAULT_HEIGHT;
+      var clearancePx = composerBase + COMPOSER_CLEARANCE_GAP;
+      // Push the live clearance into the embedded page. The iframe keeps its
+      // opaque-origin sandbox, so postMessage (targetOrigin "*") is the only
+      // channel; the server-injected bootstrap applies it to the page body.
+      var postClearance = useCallback(function () {
+        try {
+          var el = frameRef.current;
+          if (el && el.contentWindow) el.contentWindow.postMessage({ __dsgComposerClearance: clearancePx }, "*");
+        } catch (e) { /* frame not ready yet */ }
+      }, [clearancePx]);
 
       // Session scoping: plain property probes only. Render never calls
       // host-injected functions — a useSession() attempt threw
@@ -229,9 +268,32 @@ window.__ModuleLoader__.load({
         });
       }, []);
 
+      // Track the floating composer height so the reserved band and the
+      // scroll clearance stay in sync with the live composer size (multi-line
+      // drafts grow the composer; ResizeObserver keeps this live).
+      useEffect(function () {
+        var rootEl = rootRef.current;
+        if (!rootEl || typeof ResizeObserver === "undefined") return;
+        var seat = findComposerSeat(rootEl);
+        if (!seat) return;
+        var obs = new ResizeObserver(function () { setComposerH(seat.offsetHeight || 0); });
+        obs.observe(seat);
+        setComposerH(seat.offsetHeight || 0);
+        return function () { obs.disconnect(); };
+      }, []);
+
+      // Re-post when the composer resizes while a page is open (drafts grow).
+      useEffect(function () {
+        if (selected && selected.kind === "html") postClearance();
+      }, [postClearance, selected]);
+
       var refresh = useCallback(function () {
         setLoading(true);
-        fetch(API_ORIGIN + "/api/diagrams")
+        resolveApiBase(true)
+          .then(function (base) {
+            if (!base) throw new Error("same-origin route and 127.0.0.1:3988 both unreachable");
+            return fetch(base + "/api/diagrams");
+          })
           .then(function (r) { if (!r.ok) throw new Error("HTTP " + r.status); return r.json(); })
           .then(function (j) { setData(j); setErr(null); })
           .catch(function (e) { setErr(e.message || String(e)); })
@@ -241,9 +303,6 @@ window.__ModuleLoader__.load({
 
       useEffect(function () {
         refresh();
-        var el = rootRef.current;
-        if (el) startHandleSuppression(el);
-        return function () { stopHandleSuppression(); };
       }, [refresh]);
 
       var serverWs = data && data.workspaces ? data.workspaces : [];
@@ -280,7 +339,7 @@ window.__ModuleLoader__.load({
       if (err) {
         body = createElement("div", { style: { padding: 24, color: LABEL_SECONDARY, fontSize: 13, lineHeight: 1.7 } },
           createElement("div", { style: { color: "var(--dsw-alias-label-warning, #c2500f)", marginBottom: 8 } }, "图示服务未连接(" + err + ")"),
-          createElement("div", {}, "宿主服务应在 127.0.0.1:3988 提供 /api/diagrams。请确认插件已安装且 Harness 已重启。"),
+          createElement("div", {}, "同源路由 /plugin/diagram-gallery 与独立端口 127.0.0.1:3988 均不可达。请确认插件已安装且 Harness 已重启(v0.3 起优先复用宿主 webServer 端口)。"),
           createElement("button", {
             onClick: refresh,
             style: { marginTop: 12, padding: "6px 14px", borderRadius: 8, border: "1px solid " + BORDER, background: "transparent", color: LABEL_PRIMARY, cursor: "pointer" }
@@ -289,21 +348,24 @@ window.__ModuleLoader__.load({
         var frame;
         if (selected.kind === "html") {
           frame = createElement("iframe", {
-            src: API_ORIGIN + "/preview?path=" + encodeURIComponent(selected.file || ""),
+            ref: frameRef,
+            src: apiBaseOrLoose() + "/preview?path=" + encodeURIComponent(selected.file || ""),
             title: selected.label,
             style: { flex: "1 1 auto", width: "100%", border: "0", background: "var(--dsw-alias-bg-layer-1, #fff)", minHeight: 0 },
-            sandbox: "allow-scripts allow-popups"
+            sandbox: "allow-scripts allow-popups allow-downloads",
+            allow: "clipboard-write",
+            onLoad: postClearance
           });
         } else {
           frame = createElement("pre", {
-            style: { flex: "1 1 auto", overflow: "auto", margin: 0, padding: 16, fontSize: 12, fontFamily: "ui-monospace, SFMono-Regular, Menlo, monospace", color: LABEL_PRIMARY, whiteSpace: "pre-wrap", minHeight: 0 }
+            style: { flex: "1 1 auto", overflow: "auto", margin: 0, padding: 16, paddingBottom: COMPOSER_CLEARANCE_CSS, fontSize: 12, fontFamily: "ui-monospace, SFMono-Regular, Menlo, monospace", color: LABEL_PRIMARY, whiteSpace: "pre-wrap", minHeight: 0 }
           }, selected.source || ("(本地文件)" + (selected.file ? "\n" + selected.file : "")));
         }
         body = createElement("div", { style: { display: "flex", flexDirection: "column", flex: "1 1 auto", minHeight: 0 } },
           createElement("div", { style: { display: "flex", alignItems: "center", gap: 8, padding: "8px 12px", borderBottom: "1px solid " + BORDER_L1 } },
             createElement("div", { style: { fontSize: 13, fontWeight: 600, color: LABEL_PRIMARY, flex: "1 1 auto", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" } }, selected.label),
             selected.kind === "html" ? createElement("button", {
-              onClick: function () { window.open(API_ORIGIN + "/preview?path=" + encodeURIComponent(selected.file || ""), "_blank"); },
+              onClick: function () { window.open(apiBaseOrLoose() + "/preview?path=" + encodeURIComponent(selected.file || ""), "_blank"); },
               style: { padding: "4px 10px", fontSize: 12, borderRadius: 6, border: "1px solid " + BORDER, background: "transparent", color: LABEL_PRIMARY, cursor: "pointer" }
             }, "浏览器打开") : null,
             selected.source ? createElement("button", {
@@ -319,7 +381,7 @@ window.__ModuleLoader__.load({
         body = createElement("div", { style: { padding: 24, color: LABEL_SECONDARY, fontSize: 13, lineHeight: 1.7 } },
           "当前工作区还没有图示。用 archify 生成一张(对话里说「用 archify 画出…」),或把 .mmd/.mermaid 文件放进 docs/diagrams/。");
       } else {
-        body = createElement("div", { style: { flex: "1 1 auto", overflow: "auto", padding: "10px 12px", minHeight: 0 } },
+        body = createElement("div", { style: { flex: "1 1 auto", overflow: "auto", padding: "10px 12px", paddingBottom: COMPOSER_CLEARANCE_CSS, minHeight: 0 } },
           groups.map(function (g) {
             return createElement("div", { key: g, style: { marginBottom: 14 } },
               createElement("div", { style: { fontSize: 11, color: LABEL_SECONDARY, textTransform: "uppercase", letterSpacing: "0.04em", margin: "6px 0" } }, g),
@@ -346,7 +408,7 @@ window.__ModuleLoader__.load({
         }, TEMPLATES[k].label);
       });
 
-      return createElement("div", { ref: rootRef, style: { display: "flex", flexDirection: "column", height: "100%", background: LAYER, color: LABEL_PRIMARY, minHeight: 0 } },
+      return createElement("div", { ref: rootRef, "data-conversation-composer-overlay": "", style: { display: "flex", flexDirection: "column", height: "100%", background: LAYER, color: LABEL_PRIMARY, minHeight: 0 } },
         selected ? null : createElement("div", { style: { display: "flex", flexDirection: "column", borderBottom: "1px solid " + BORDER_L1 } },
           createElement("div", { style: { display: "flex", alignItems: "center", gap: 8, padding: "10px 12px 4px" } },
             createElement("div", { style: { fontSize: 13, fontWeight: 600 } }, "项目图示"),
